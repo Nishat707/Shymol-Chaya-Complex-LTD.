@@ -3,13 +3,14 @@ import { db } from "@/lib/db";
 import { monthOf, taka } from "@/lib/dates";
 import { requireResident } from "@/lib/session";
 import { residentDashboardMetrics } from "@/lib/resident-finance";
+import { summary } from "@/lib/finance";
 
 export default async function Resident() {
   const session = await requireResident();
   const d = db();
   const flatId = session.flatIds[0];
   const resident = await d.orm.public.FlatResident.first({ email: session.email, active: true });
-  const [flat, charges, payments, expenses, notices, suggestions, maintenance] = await Promise.all([
+  const [flat, charges, payments, expenses, notices, suggestions, maintenance, buildingFinance] = await Promise.all([
     d.orm.public.Flat.first({ id: flatId }),
     d.orm.public.MonthlyCharge.where({ flatId }).include("allocations", (al) => al.where((x) => x.payment.some((p) => p.voidedAt.isNull()))).all(),
     d.orm.public.Payment.where({ flatId }).where((p) => p.voidedAt.isNull()).orderBy((p) => p.receivedOn.desc()).limit(12).all(),
@@ -17,6 +18,7 @@ export default async function Resident() {
     d.orm.public.Notice.orderBy((n) => n.publishedAt.desc()).limit(10).all(),
     resident ? d.orm.public.ResidentSuggestion.where({ residentId: resident.id }).orderBy((s) => s.updatedAt.desc()).limit(10).all() : [],
     resident ? d.orm.public.MaintenanceRequest.where({ residentId: resident.id }).orderBy((r) => r.updatedAt.desc()).limit(10).all() : [],
+    summary(),
   ]);
   const history = [...charges].sort((a, b) => a.month.localeCompare(b.month)).slice(-12);
   const financialMetrics = residentDashboardMetrics(charges, expenses, monthOf(new Date()));
@@ -25,14 +27,28 @@ export default async function Resident() {
     <>
       <h1>Resident Dashboard</h1>
       {flat && <p>Flat {flat.number} · {resident?.name ?? session.email}</p>}
-      <div className="metric-grid" aria-label="Financial overview">
+      <h2>Your service charges</h2>
+      <div className="metric-grid" aria-label="Your service charges">
         {[
-          ["Service charges billed to date", financialMetrics.serviceChargesToDate],
-          ["Service charge this month", financialMetrics.currentMonthServiceCharge],
-          ["Apartment expenses to date", financialMetrics.expensesToDate],
-          ["Apartment expenses this month", financialMetrics.currentMonthExpenses],
+          ["Your service charges billed to date", financialMetrics.serviceChargesToDate],
+          ["Your service charge this month", financialMetrics.currentMonthServiceCharge],
         ].map(([label, amount]) => (
           <div className="card metric-card" key={label}>
+            <div className="metric-label">{label}</div>
+            <div className="metric-value">{taka(Number(amount))}</div>
+          </div>
+        ))}
+      </div>
+      <h2>Building financial overview</h2>
+      <div className="metric-grid" aria-label="Building financial overview">
+        {[
+          ["Collected to date", buildingFinance.income],
+          ["Outstanding service charges", buildingFinance.outstanding],
+          ["Expenses paid to date", buildingFinance.expensesPaid],
+          ["Expenses paid this month", financialMetrics.currentMonthExpenses],
+          ["Available balance", buildingFinance.balance],
+        ].map(([label, amount], index) => (
+          <div className={`card metric-card metric-${index}`} key={label}>
             <div className="metric-label">{label}</div>
             <div className="metric-value">{taka(Number(amount))}</div>
           </div>
